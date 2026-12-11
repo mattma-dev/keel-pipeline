@@ -1,0 +1,53 @@
+# Stage: Execute `[EXECUTE]`
+
+Goal: build the approved plan in the feature's own worktree, one task at a time, committing each task only after its checks pass. Outputs: commits on the feature branch `<branch_prefix>/<feature>` (one per task) and the task's evidence file.
+
+Precondition: `keel-state.sh plan-ok <feature>` succeeds: the plan is approved and hasn't changed since. If not, stop and present Gate 1.
+
+**Keep the lease.** Before every agent launch and every verification or UI check, run `bash $S/keel-pool.sh touch WT $FB`. It refreshes the lease, so a long build is never taken for an abandoned one, and fails if the worktree is no longer this feature's. If it fails, stop and tell the user; don't continue in that worktree.
+
+Let `S=${CLAUDE_PLUGIN_ROOT}/scripts` and `BASE=$(bash $S/keel-branch.sh base-ref)` (`origin/<base>` when it exists: compare against this, never a possibly stale local base branch; for `gh` commands use the plain base branch name from config).
+
+**Model routing:** builders and test writers start on their definition's model (Sonnet). For a task the plan marks **high risk**, launch its builder with `model` set to the config's `model_fix` (`keel-cfg.sh get model_fix sonnet`). Every fix attempt after a failure uses `model_fix` too.
+
+## 1. Lease the feature's worktree
+1. `FB=$(bash $S/keel-branch.sh name <feature>)`.
+2. `bash $S/keel-pool.sh lease $FB` prints the worktree path `WT`. The branch is created from the latest base branch the first time; after that it's checked out as it is. If this feature still holds a worktree (an earlier run stopped part-way), you get that same worktree back.
+   - **Exit 75 means every worktree is busy with other features.** Tell the user which features hold them (the message lists them) and stop: they can retry `/k build <feature>` when one is released, or raise `pool_size`. Don't wait in a loop.
+3. If `WT` has uncommitted changes from an earlier run, show them (`git -C WT status --short`) and ask whether to continue from them or rescue them first (`keel-pool.sh rescue WT`; afterwards the worktree is back on `$FB`, and the rescued work is on a `keel/rescue/…` branch for the user to inspect). Never discard them.
+
+## 2. Build the tasks in plan order
+Skip tasks already committed: `keel-state.sh get <feature> task.<id>` is set. For each remaining task:
+
+1. **Refresh the lease.** `bash $S/keel-pool.sh touch WT $FB` (and again before each agent below).
+2. **Build.** Every builder gets: the worktree path `WT` (it works only inside `WT`, using absolute paths; the path guard enforces this), its part of the task block from `FDIR/plan/planner.md` with the numbered checklist, the constitution, the stack profile, and the config's `format_cmd`, `lint_cmd`, `build_cmd`, `test_cmd` and `project_dir`. Builders leave their changes uncommitted. Tell each builder to run only the narrowest build and tests for what it touched (for example `:module:testDebugUnitTest`) with `--no-watch-fs`: the task's verification commands and any whole-project gate belong to `keel-verify.sh`, so nothing runs twice.
+   - **A whole task:** `bash $S/keel-pool.sh rebind WT`, then launch one `keel:builder`.
+   - **A task with parallel subtasks:**
+     1. If the plan has a `contract` step: `rebind WT` and launch one `keel:builder` for it first.
+     2. `bash $S/keel-pool.sh parallel WT on`, then launch one `keel:builder` per subtask **in a single message** so they run at the same time. Tell each it's in parallel subtask mode, and give it only its subtask's files and checklist.
+     3. When all have returned: `bash $S/keel-pool.sh parallel WT off`. If any reported a deviation, handle it (step 5) before going on. Log `keel-log.sh event <feature> execute parallel task=<id> subtasks=<n>`.
+     The subtask builders didn't build or test; the checks below cover the whole task, and a failure there goes to one `model_fix` builder that sees the whole task.
+3. **Tests.** `bash $S/keel-pool.sh rebind WT`, then launch `keel:test-writer` in `WT`, so every acceptance criterion has a test that fails without the change. For a `ui: yes` task, also give it the config's `screenshot_tool` and `screenshot_record_cmd`: it adds or updates screenshot tests for the task's screens and states and records their goldens. It leaves its changes uncommitted.
+4. **Check, with a script, not an agent.** `bash $S/keel-verify.sh WT --out <evidence file> [--extra "<verification command>"]...`, where the evidence file is `bash $S/keel-state.sh path <feature> evidence <task-id> "<task title>"` and each `--extra` is one of the plan's verification commands for the task. It runs format, lint, build and tests from the config (plus the extras) in the worktree, stops at the first failure, and prints PASS or FAIL with the failing output; it writes the same report to the evidence file and uses no model tokens. Use the Bash tool's longest timeout, or its background option for a slow build and act once on the result. **Task check = incremental** (the default: no `clean`, no `--rerun-tasks`, Gradle's up-to-date checks trusted); the clean `--full` run is the whole-feature and slice check in section 3. A missing build or test command is a FAIL.
+   - On FAIL: log `keel-log.sh event <feature> execute build_fail task=<id>`, run `keel-pool.sh rebind WT`, launch a new `keel:builder` in `WT` **with `model` set to `model_fix`** and the failure report, and check again. At most `build_fix_cycles` (config) attempts. Still failing: escalate to the user with the evidence and stop. The work stays uncommitted in the leased worktree, and `/k build <feature>` resumes from it.
+4a. **UI check** (only for `ui: yes` tasks, after the check passes). Launch `keel:ui-checker` in `WT` with the task block, the spec's UI section and design references (`FDIR/plan/spec.md` and the images in the spec folder), the config's `screenshot_tool`, `screenshot_verify_cmd`, `ui_device_check`, `app_id`, `install_cmd`, `project_dir` and `device_serial`, and the evidence folder the task's UI folder (`keel-state.sh path <feature> ui <task-id>`). Add its report to the evidence file.
+   - On FAIL: log `keel-log.sh event <feature> execute ui_fail task=<id>`, `rebind WT`, launch a `keel:builder` **with `model` set to `model_fix`** and the UI report, then run the check and the UI check again. These count toward the same `build_fix_cycles`.
+   - What it couldn't check (no screenshot tool, no device, no design reference) is noted in the evidence and shown at the push approval; it isn't a failure.
+5. **Deviation rule.** If a builder reports it can't complete the task without leaving its checklist, stop, log `escalation`, and ask the user whether to revise the plan (back to Plan) or adjust the task, and append their decision (with the reason) to `FDIR/plan/decisions.md`.
+6. **Commit.** First look at what the commit would take: `keel-branch.sh changed WT`. Everything should be in the task's file list, its tests, or its screenshot goldens. Anything else is either formatter changes to files the task didn't touch (undo those with `git -C WT checkout -- <file>`; the task shouldn't reformat the project) or build output that isn't git-ignored (tell the user; they can add it to `.gitignore`, or to `.git/info/exclude` for this clone only). Don't commit either. Then, only after the checks pass (and the UI check, for UI tasks): `bash $S/keel-branch.sh commit WT <task-id> "<task title>"`. It prints the commit; record it with `keel-state.sh set <feature> task.<id> <commit>`, add it to the evidence file, and log `keel-log.sh event <feature> execute committed task=<id>`. If the repo's own commit hooks reject the commit, treat that like a failed check (step 4).
+
+## 3. Check the whole feature, then release
+1. Run `bash $S/keel-verify.sh WT --full --out FDIR/implement/evidence/feature.md` once more on the whole feature, with an `--extra` for every verification task the plan defines that the config's commands don't already run (screenshot verify, ...). `--full` cleans first and reruns every Gradle task. Tasks can pass one by one and still break each other. **On PASS, update the acceptance ledger:** `bash $S/keel-accept.sh verified <feature> --evidence implement/evidence/feature.md` (the `built` rows become `pass`; rows that need a human stay `manual`). On FAIL, treat it like a failed task check: `rebind WT`, one `model_fix` builder fix, committed as `fix: <what>` (or `s<N> fix: <what>`, naming the last slice, for a sliced feature) after it passes, then escalate.
+2. **Sliced feature** (the plan has slices; `keel-state.sh get <feature> slices` is set): every slice will be merged on its own, so each must pass on its own.
+   1. `bash $S/keel-stack.sh cut <feature>` creates a branch for each slice at its last commit. Exit 2 means a commit doesn't belong to a slice or is out of order: escalate with the message.
+   2. For each slice except the last (the last is the whole feature, checked above): `git -C WT checkout --quiet --detach <slice branch>`, run `bash $S/keel-verify.sh WT --full --out <the slice's evidence file>` there (`keel-state.sh path <feature> evidence <sK> "<slice title>"`). On FAIL: `git -C WT checkout --quiet <slice branch>`, `rebind WT`, one `model_fix` builder fix with the report, verify, commit as `s<k> fix: <what>`, then `git -C WT checkout --quiet --detach` and `bash $S/keel-stack.sh restack <feature> WT` to carry the fix up the stack, and check the slices above again. Still failing: escalate.
+   3. `git -C WT checkout --quiet $FB` when done.
+3. `bash $S/keel-pool.sh release WT`. The commits are in the repository's shared `.git`, so nothing is lost; the worktree goes back to the pool for other features. **Exit 3 means uncommitted work remains:** don't force it. Find out why from the last agent's report, then commit it through a passing check or `rescue` it, and tell the user.
+
+Nothing is pushed in Execute. Continue to Review.
+
+## Lessons
+Whenever something had to be fixed, ask: would this mistake happen again in a different feature? If yes, propose a one-line rule, phrased as an instruction, concrete enough to act on (e.g. "Inject dispatchers through `DispatcherProvider` in `core/common`; never use `Dispatchers.IO` directly"):
+`bash $S/keel-lessons.sh propose <feature> <source> <target> "<rule>"`, where source is `build_fail:<task>`, `ui_fail:<task>`, `deviation:<task>` or `fix:feature`, and target is `constitution` for project-wide rules or `context:<module-file>.md` for module-specific ones. One-off slips (a typo) aren't lessons. Nothing is applied until the user approves it after merge.
+
+Never merge into the base branch, never push to it, never force-push.

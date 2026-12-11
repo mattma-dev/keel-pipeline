@@ -1,0 +1,86 @@
+# Keel config for one repository. Flat "key: value" lines only.
+# Lives in ~/.keel/repos/<repo-id>/, never inside the repository itself.
+
+repo_id: {{REPO_ID}}
+main_root: {{MAIN_ROOT}}
+base_branch: {{BASE_BRANCH}}
+stack: {{STACK}}
+modules: {{MODULES}}
+# The Gradle project's folder inside the repo ("." = the root; a subfolder in a monorepo).
+# Every command below runs from <worktree>/<project_dir>.
+project_dir: {{PROJECT_DIR}}
+# The build variant the commands use. With product flavours, pick one (e.g. freeDebug) and run
+# /k setup again, or edit the commands below.
+variant: {{VARIANT}}
+product_flavors: {{FLAVORS}}
+# Git-ignored files the build needs (paths from the repo root), copied into every pool worktree from
+# the main checkout when it's created and each time it's leased, e.g. app/google-services.json.
+copy_ignored: {{COPY_IGNORED}}
+
+# Commands keel-verify.sh runs. Edit to match the project. A check with no build or test command fails:
+# Keel never commits work it couldn't check. Instrumented tests (androidTest) are left to CI.
+format_cmd: {{FORMAT_CMD}}
+lint_cmd: {{LINT_CMD}}
+build_cmd: {{BUILD_CMD}}
+test_cmd: {{TEST_CMD}}
+
+# UI check, for tasks that change the UI. screenshot_tool: roborazzi | paparazzi | compose-preview | none.
+# With "none", the UI check can only launch the app on a device; the planner may propose adding a
+# screenshot library (an "ask first" item).
+screenshot_tool: {{SHOT_TOOL}}
+screenshot_record_cmd: {{SHOT_RECORD}}
+screenshot_verify_cmd: {{SHOT_VERIFY}}
+# Launch the app on a connected device or emulator after UI tasks: auto (if adb sees one) | off
+ui_device_check: auto
+app_id: {{APP_ID}}
+install_cmd: {{INSTALL_CMD}}
+# With several devices or emulators connected, the serial to use (adb devices); empty = the only one.
+device_serial:
+
+# Worktree pool: one worktree per feature while it's being built, so pool_size is how many features
+# can build at once. Size it to your machine's memory (each worktree runs its own Gradle daemon).
+pool_size: 2
+# A lease idle this long (no task started) is freed if it holds no uncommitted work.
+lease_ttl_minutes: 120
+# Runs from <worktree>/<project_dir>
+warmup_cmd: ./gradlew help -q
+# Checked once when a pool worktree is created (and by /k plan's baseline step): the base branch must
+# build before any feature is planned on it. Empty = skip.
+baseline_cmd: {{BASELINE_CMD}}
+
+# Models. Agents default to the model in their definition; these keys route by role without editing
+# the plugin. Values: sonnet | opus | haiku | fable. If a call fails because the model is unavailable or
+# rate-limited, Keel retries once on sonnet and tells you.
+# model_design: architect, planner, plan-checker, reviewer, bug-analyst.
+# model_fix: a builder retrying after a failed check or CI, and builders on high-risk tasks.
+model_design: sonnet
+model_fix: sonnet
+
+# Knowledge base: saved research is redone when it's older than this, or when more lines than this
+# have changed in its code since it was written.
+context_max_age_days: 90
+context_max_changed_lines: 300
+
+# Token and cost tracking: USD per million tokens, in this order:
+#   input  cache_write_5m  cache_write_1h  cache_read  output
+# From platform.claude.com/docs/en/about-claude/pricing on 2026-10-23; update them when prices change.
+# On a Claude subscription, the cost shown is what the same tokens would cost on the API.
+price_opus: 4 5 8 0.20 20
+price_sonnet: 2 2.50 4 0.10 10
+price_haiku: 0.10 0.125 0.20 0.01 0.50
+# Haiku requests whose prompt is over 100,000 tokens
+price_haiku_long: 0.50 0.625 1 0.05 2.50
+price_fable: 10 12.50 20 0.25 50
+
+# PR size: a feature over either limit is split into stacked PRs (slices), merged in order.
+pr_max_lines: 500
+pr_max_tasks: 5
+
+# Git and PRs. Nothing is pushed until you approve it at the end of Review.
+branch_prefix: keel
+open_prs: true
+# true lets the main Claude session run `git push` itself (Keel's agents stay blocked; the push scripts
+# still wait for approval). Default false: nobody pushes with git directly in a Keel repository.
+allow_git_push: false
+ci_fix_cycles: 2
+build_fix_cycles: 2

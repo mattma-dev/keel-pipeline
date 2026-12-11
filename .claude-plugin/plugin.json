@@ -1,0 +1,11 @@
+{
+  "name": "keel",
+  "displayName": "Keel",
+  "version": "0.9.0",
+  "description": "A gated research → plan → build → review pipeline for Claude Code, with a reusable worktree pool and all state kept outside your repo.",
+  "author": {
+    "name": "Matthew Ma"
+  },
+  "repository": "https://github.com/mattma-dev/keel-pipeline",
+  "keywords": ["agentic-workflow", "android", "worktrees", "code-review", "planning"]
+}

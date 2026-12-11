@@ -1,0 +1,14 @@
+{
+  "name": "keel-marketplace",
+  "description": "Marketplace for the Keel delivery pipeline.",
+  "owner": {
+    "name": "Matthew Ma"
+  },
+  "plugins": [
+    {
+      "name": "keel",
+      "source": "./",
+      "description": "Gated research → plan → build → review pipeline with a reusable worktree pool."
+    }
+  ]
+}

@@ -1,0 +1,40 @@
+{
+  "permissions": {
+    "additionalDirectories": ["~/.keel"],
+    "allow": [
+      "Bash(bash {{PLUGIN_ROOT}}/scripts/*)",
+      "Bash(./gradlew *)",
+      "Bash(git fetch *)",
+      "Bash(gh auth status)",
+      "Bash(gh issue view *)",
+      "Bash(gh pr view *)",
+      "Bash(gh pr checks *)",
+      "Bash(gh run view *)",
+      "Bash(adb devices)",
+      "Bash(adb logcat *)",
+      "Bash(adb exec-out screencap *)",
+      "Bash(adb shell monkey *)",
+      "Bash(adb shell am start *)",
+      "Edit(~/.keel/**)",
+      "Write(~/.keel/**)"
+    ],
+    "ask": [
+      "Bash(bash {{PLUGIN_ROOT}}/scripts/keel-state.sh approve-plan *)",
+      "Bash(bash {{PLUGIN_ROOT}}/scripts/keel-state.sh set * gate1 *)",
+      "Bash(bash {{PLUGIN_ROOT}}/scripts/keel-state.sh set * push approved)",
+      "Bash(bash {{PLUGIN_ROOT}}/scripts/keel-pool.sh release * --force)",
+      "Bash(bash {{PLUGIN_ROOT}}/scripts/keel-pool.sh clean *)"
+    ],
+    "deny": [
+      "Edit(~/.keel/repos/*/features/*/state)",
+      "Write(~/.keel/repos/*/features/*/state)",
+      "Bash(git push *)",
+      "Bash(git reset --hard *)",
+      "Bash(git clean *)",
+      "Bash(git rebase *)",
+      "Bash(git merge *)",
+      "Bash(git branch -D *)",
+      "Bash(gh pr merge *)"
+    ]
+  }
+}
